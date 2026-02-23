@@ -4,6 +4,8 @@
 
 This document describes the architecture for compensating volunteer peers in Lantern's [unbounded](https://github.com/getlantern/unbounded) network with the LANTERN token. Peers in uncensored regions contribute their IP address, CPU, memory, and bandwidth to help censored users access the open internet. In return, they earn LANTERN tokens.
 
+LANTERN is an SPL token on Solana.
+
 ## Why a Native Token (Not Stablecoins)
 
 Paying peers in stablecoins would require Lantern to fund rewards from treasury. At realistic rates (~$2/month/peer), stablecoin payments would be too small to motivate participation and too expensive for Lantern to sustain at scale.
@@ -96,7 +98,8 @@ Ship first. Works with the existing architecture, no direct-to-destination routi
              │  Censored   │       │   Widget    │
              │   User      │       │   Peer      │
              │             │       │  + Ed25519  │
-             │             │       │  + Wallet   │
+             │             │       │  + Solana   │
+             │             │       │    Wallet   │
              └──────┬──────┘       └──────┬──────┘
                     │    WebRTC           │  WebSocket
                     └─────────────────────┘
@@ -119,18 +122,18 @@ Ship first. Works with the existing architecture, no direct-to-destination routi
                          │
                          ▼
                   ┌─────────────┐
-                  │  Base L2    │
+                  │   Solana    │
                   │  (LANTERN   │
-                  │  Token)     │
+                  │  SPL Token) │
                   └─────────────┘
 ```
 
 **What changes from today:**
 
-1. **Peer cryptographic identity**: Peers generate Ed25519 key pairs and register a Base L2 wallet address during Freddie signaling
+1. **Peer cryptographic identity**: Peers generate Ed25519 key pairs and register a Solana wallet address during Freddie signaling
 2. **Per-peer bandwidth attribution**: Egress server attributes `ingress-bytes` to the forwarding peer (not just the consumer session)
-3. **Reward oracle**: Reads egress telemetry, tallies bandwidth per peer per epoch, mints/distributes LANTERN
-4. **Epoch-based settlement**: Every hour (or day), the oracle submits a batch settlement transaction to the token contract on Base
+3. **Reward oracle**: Reads egress telemetry, tallies bandwidth per peer per epoch, distributes LANTERN from the rewards vault
+4. **Epoch-based settlement**: Every hour (or day), the oracle submits a batch settlement transaction to the rewards program on Solana
 
 **Reward calculation:**
 ```
@@ -183,9 +186,9 @@ When direct-to-destination routing is implemented in unbounded.
                   └──────┬──────┘
                          │
                   ┌──────┴──────┐
-                  │  Base L2    │
+                  │   Solana    │
                   │  LANTERN    │
-                  │  Token      │
+                  │  Programs   │
                   └─────────────┘
 ```
 
@@ -260,7 +263,7 @@ Long-term architecture with multiple verifiers and on-chain governance.
                         ┌──────┴──────┐
                         │  On-Chain   │
                         │  Oracle     │
-                        │  Contract   │
+                        │  Program    │
                         └──────┬──────┘
                                │
                         ┌──────┴──────┐
@@ -353,7 +356,7 @@ The sampling rate can decrease as trust increases, as long as the slashing multi
 │                    LANTERN TOKEN                             │
 ├─────────────────────────────────────────────────────────────┤
 │                                                             │
-│  Type:     ERC-20 on Base L2                                │
+│  Type:     SPL Token on Solana                              │
 │  Supply:   1,000,000,000 LANTERN (fixed cap)                │
 │                                                             │
 │  Distribution:                                              │
@@ -366,7 +369,7 @@ The sampling rate can decrease as trust increases, as long as the slashing multi
 │  ├── 10% Ecosystem Fund                                     │
 │  │   └── Grants for verifiers, tooling, integrations        │
 │  └──  5% Liquidity Bootstrapping                            │
-│      └── Initial DEX liquidity (Uniswap on Base)            │
+│      └── Initial DEX liquidity (Raydium / Jupiter)          │
 │                                                             │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -447,58 +450,69 @@ No blockchain is cheap enough for per-megabyte payments. The system uses off-cha
 │  3. Oracle reconciles and computes rewards per epoch     │
 │     (off-chain computation)                              │
 │                                                          │
-│  4. Oracle submits batch settlement to Base L2           │
+│  4. Oracle submits batch settlement to Solana            │
 │     (single on-chain tx per epoch, Merkle root           │
 │      of all peer rewards)                                │
 │                                                          │
-│  5. Peers claim LANTERN from rewards contract            │
+│  5. Peers claim LANTERN from rewards program             │
 │     (on-chain, Merkle proof)                             │
 │                                                          │
 │  Settlement frequency: daily                             │
-│  On-chain cost: ~$0.01-0.05 per settlement batch         │
+│  On-chain cost: ~$0.00025 per settlement tx              │
 │  Peer claim cost: ~$0.001 per claim                      │
+│                                                          │
+│  10,000 peers claiming daily = ~$3,650/year in fees      │
+│  (vs ~$100K-365K/year on EVM L2s)                        │
 │                                                          │
 └──────────────────────────────────────────────────────────┘
 ```
 
-### Smart Contract Design (Base L2)
+### Solana Program Design (Anchor / Rust)
 
 ```
-┌─────────────────────┐     ┌─────────────────────┐
-│  LanternToken.sol   │     │  RewardsVault.sol   │
-│                     │     │                     │
-│  - ERC-20           │     │  - submitEpoch(     │
-│  - Fixed supply     │     │      merkleRoot,    │
-│  - Minter role      │     │      totalReward)   │
-│    (RewardsVault)   │     │  - claim(proof,     │
-│                     │     │      amount)        │
-│                     │     │  - getEpoch(id)     │
-│                     │     │  - emissionRate()   │
-└─────────┬───────────┘     └──────────┬──────────┘
-          │                            │
-          └──────────┬─────────────────┘
-                     │
-              ┌──────┴──────┐
-              │  Staking    │
-              │  .sol       │
-              │             │
-              │  - stake()  │
-              │  - unstake()│
-              │  - slash()  │
-              │  - tierOf() │
-              └──────┬──────┘
-                     │
-              ┌──────┴──────┐
-              │  Registry   │
-              │  .sol       │
-              │             │
-              │  - register(│
-              │    pubkey,  │
-              │    wallet)  │
-              │  - peerInfo │
-              │    (peer)   │
-              └─────────────┘
+┌─────────────────────────┐     ┌─────────────────────────┐
+│  lantern_token           │     │  rewards_vault           │
+│  (SPL Token Mint)        │     │  (Anchor Program)        │
+│                          │     │                          │
+│  - SPL Token standard    │     │  - submit_epoch(         │
+│  - Fixed supply          │     │      merkle_root,        │
+│  - Mint authority:       │     │      total_reward)       │
+│    rewards_vault PDA     │     │  - claim(proof, amount)  │
+│                          │     │  - get_epoch(id)         │
+│                          │     │  - emission_rate()       │
+└────────────┬─────────────┘     └────────────┬────────────┘
+             │                                │
+             └───────────┬────────────────────┘
+                         │
+                  ┌──────┴──────┐
+                  │  staking    │
+                  │  (Anchor    │
+                  │   Program)  │
+                  │             │
+                  │  - stake()  │
+                  │  - unstake()│
+                  │  - slash()  │
+                  │  - tier_of()│
+                  └──────┬──────┘
+                         │
+                  ┌──────┴──────┐
+                  │  registry   │
+                  │  (Anchor    │
+                  │   Program)  │
+                  │             │
+                  │  - register(│
+                  │    pubkey,  │
+                  │    wallet)  │
+                  │  - peer_info│
+                  │    (peer)   │
+                  └─────────────┘
 ```
+
+**Solana-specific design notes:**
+- The LANTERN mint authority is a PDA (Program Derived Address) owned by the rewards vault program, ensuring only the vault can mint new tokens according to the emission schedule
+- Peer accounts are PDAs indexed by Ed25519 public key, storing wallet address, trust tier, stake amount, and cumulative bandwidth
+- Epoch data is stored in PDA accounts indexed by epoch number, containing the Merkle root and total emission for that epoch
+- Solana's ZK Compression (batched Merkle trees) can be used for efficient state management as the peer set grows large
 
 ### Merkle-Based Batch Settlement
 
@@ -516,9 +530,10 @@ Each epoch, the oracle computes a Merkle tree of rewards:
         LANTERN LANTERN LANTERN LANTERN
 ```
 
-- Oracle submits only the root hash on-chain (one tx per epoch)
-- Each peer submits a Merkle proof to claim their specific reward
-- This scales to thousands of peers per epoch with minimal on-chain cost
+- Oracle submits only the root hash on-chain (one tx per epoch, ~$0.00025)
+- Each peer submits a Merkle proof to claim their specific reward (~$0.001 per claim)
+- This scales to tens of thousands of peers per epoch with negligible on-chain cost
+- Solana's ~400ms block time means claims confirm near-instantly
 
 ## Signed Bandwidth Receipts
 
@@ -539,6 +554,8 @@ BandwidthReceipt {
     signature:    [64]byte        // Client's Ed25519 signature over all above fields
 }
 ```
+
+Note: Solana natively uses Ed25519 for account keys, so the peer's Solana wallet keypair doubles as their identity key. No separate key management needed.
 
 ### Receipt Flow
 
@@ -569,34 +586,70 @@ Censored Client                    Widget Peer                    Oracle
 
 ## Chain Selection Rationale
 
-### Why Base (Coinbase L2)
+### Why Solana
 
-| Requirement | How Base Meets It |
-|-------------|-------------------|
-| **Token liquidity** | Uniswap and other DEXs on Base for LANTERN/USDC trading |
-| **Fiat off-ramp for peers** | Peers swap LANTERN -> USDC on Base, then withdraw via Coinbase |
-| **Low settlement cost** | ~$0.001 per transaction post-EIP-4844 |
-| **Smart contract capability** | Full EVM -- Solidity, Foundry, OpenZeppelin |
-| **Bridge ecosystem** | Across, Stargate, LayerZero all support Base |
-| **Developer tooling** | Best-in-class -- Hardhat, Foundry, Tenderly |
+| Requirement | How Solana Meets It |
+|-------------|---------------------|
+| **DePIN ecosystem** | Solana is the dominant DePIN chain -- Helium, Grass, Render, Hivemapper all live here. LANTERN gets grouped with the DePIN narrative automatically. |
+| **Claim costs** | ~$0.001 per claim. 10K peers claiming daily = $3,650/year. On EVM L2s this would be $100K-365K/year. |
+| **Speed** | ~400ms block time, near-instant finality. Claims confirm in under a second. |
+| **DEX liquidity** | Raydium, Jupiter, Meteora provide deep, easy-to-bootstrap liquidity. Raydium LaunchLab is designed specifically for new token launches. |
+| **Proven model** | Grass (bandwidth-sharing DePIN, 3M+ users, epoch-based rewards) is the exact same pattern, already working on Solana. |
+| **Ed25519 native** | Solana uses Ed25519 for all account keys -- the same curve used by unbounded peer identity keys. Peer wallet = peer identity, no extra key management. |
+| **CEX listings** | All major exchanges (Binance, Coinbase, Kraken, OKX, Bybit) support SPL token deposits/withdrawals. |
+| **Bridges** | Wormhole NTT enables native cross-chain presence on EVM chains if needed later. |
 
 ### Why Not Other Chains
 
 | Chain | Reason Against |
 |-------|---------------|
-| **Ethereum L1** | $1-50+ per tx -- far too expensive |
-| **Solana** | Fast and cheap but Rust programming model mismatches Go codebase; smaller EVM-compatible DeFi ecosystem |
-| **Cosmos app-chain** | Go-native (great language match) but bootstrapping liquidity and fiat off-ramps is extremely hard for a new Cosmos token |
-| **Polygon** | Technically viable but losing ecosystem momentum vs Base/Arbitrum |
-| **Arbitrum** | Strong alternative to Base; lacks the Coinbase fiat integration advantage |
+| **Ethereum L1** | $1-50+ per tx -- far too expensive for daily reward claims |
+| **Base (Coinbase L2)** | Viable but 10-100x more expensive per claim than Solana. No DePIN ecosystem or narrative. Would be building in isolation. |
+| **Arbitrum** | Same issues as Base -- higher claim costs, no DePIN narrative |
+| **Cosmos app-chain** | Go-native (great language match) but bootstrapping liquidity is extremely hard. No DePIN ecosystem. Bridges to Solana/EVM are less mature. |
+| **Polygon** | Losing ecosystem momentum. No DePIN concentration. |
+| **peaq / IoTeX** | DePIN-specific chains but too small, illiquid, and immature. Limited CEX support. |
+
+### The Grass Precedent
+
+Grass is the closest existing analog to what Lantern is building:
+- Users share unused bandwidth via a browser extension
+- Rewards distributed via epoch-based token distributions
+- 3M+ users onboarded rapidly
+- Built entirely on Solana
+- Uses ZK proofs for session verification posted on-chain
+- Token launched on Solana DEXs, quickly got CEX listings
+
+Grass validates that the bandwidth-sharing DePIN model works on Solana specifically. Lantern's model is differentiated by its censorship-circumvention mission and the egress-server verification layer.
+
+### Cross-Chain Strategy
+
+Launch native on Solana. If demand warrants it, expand to EVM chains later:
+
+```
+             Native                          Bridged
+        ┌─────────────┐              ┌─────────────────┐
+        │   Solana     │   Wormhole  │  Ethereum / L2s  │
+        │  (LANTERN    │────NTT─────►│  (wrapped         │
+        │   SPL Token) │   bridge    │   LANTERN)        │
+        │              │              │                   │
+        │  - Rewards   │              │  - Additional     │
+        │  - Staking   │              │    DEX liquidity  │
+        │  - Governance│              │  - CEX listings   │
+        │  - Claims    │              │  - DeFi access    │
+        └─────────────┘              └─────────────────┘
+```
+
+Wormhole NTT (Native Token Transfers) uses a burn-and-mint model that preserves token utility across chains without creating wrapped token fragmentation. This is the same bridge infrastructure Helium and other Solana DePIN projects use.
 
 ## Lessons from Prior Art
 
 | Project | What Worked | What Failed | Lesson for Lantern |
 |---------|-------------|-------------|-------------------|
-| **Helium** | Speculative token bootstrapped 500K+ hotspots | 30-50% of rewards went to gamers; massive supply/demand mismatch | Phase 1 egress-verification eliminates gaming; Lantern has real user demand unlike Helium's phantom IoT demand |
+| **Helium** | Speculative token bootstrapped 500K+ hotspots; migrated to Solana successfully | 30-50% of rewards went to gamers; massive supply/demand mismatch | Phase 1 egress-verification eliminates gaming; Lantern has real user demand unlike Helium's phantom IoT demand |
+| **Grass** | Bandwidth-sharing DePIN on Solana; 3M users; epoch-based rewards work | Still early; verification relies on ZK proofs that add complexity | Validates the exact model on Solana; Lantern's egress spot-check is simpler than ZK proofs |
 | **Filecoin** | zk-SNARK proofs are unforgeable | Junk data problem; sealing too expensive for small operators | Cryptographic proofs work for static resources (storage) but bandwidth is ephemeral -- use sampling instead |
-| **Orchid** | Probabilistic nanopayments are elegant and cheap | Cold-start problem: token value required both buyers and sellers simultaneously | Lantern avoids this because token value comes from network growth narrative, not from users paying peers |
+| **Orchid** | Probabilistic nanopayments are elegant | Cold-start problem; ERC-20 on Ethereum made micropayments impractical due to gas | Lantern avoids this: Solana's low fees make claims practical; token value comes from network growth, not from users paying peers |
 | **Mysterium** | Payment channels + Quality Oracle is practical | Subsidy-dependent; limited scale | Subsidize via token emissions (cheap) not treasury (expensive) |
 | **Nym** | Coconut credentials separate payment from usage identity | Network monitor is partially centralized; can be gamed | Active probing works but sophisticated operators can detect test traffic -- spot-check sampling through egress is harder to game |
 | **Tor** | Volunteer model avoids economic attack surface | Perpetual bandwidth shortage; geographic concentration | Compensation changes who participates -- design for economically rational operators, use staking for accountability |
@@ -605,23 +658,23 @@ Censored Client                    Widget Peer                    Oracle
 
 ### Phase 1: Egress-Verified Token Rewards (Months 1-4)
 
-- [ ] Design and deploy LANTERN ERC-20 token on Base
-- [ ] Deploy RewardsVault contract with emission schedule
+- [ ] Create LANTERN SPL token mint on Solana
+- [ ] Build rewards vault Anchor program with emission schedule
+- [ ] Build registry Anchor program for peer registration
 - [ ] Add Ed25519 peer identity keys to widget/peer signaling
 - [ ] Instrument per-peer bandwidth attribution in egress server
-- [ ] Build reward oracle (reads OTel metrics, computes epoch rewards)
-- [ ] Add wallet registration to Freddie signaling flow
-- [ ] Implement epoch-based Merkle settlement
-- [ ] Seed initial DEX liquidity (Uniswap on Base)
+- [ ] Build reward oracle (reads OTel metrics, computes epoch rewards, submits Merkle roots)
+- [ ] Add Solana wallet registration to Freddie signaling flow
+- [ ] Seed initial DEX liquidity (Raydium / Jupiter)
 - [ ] Build peer dashboard (earnings, bandwidth stats, tier progress)
-- [ ] Deploy Registry contract for peer registration
+- [ ] Security audit of Anchor programs (OtterSec, Neodyme, or similar)
 
 ### Phase 2: Direct Routing + Spot-Check (Months 5-9)
 
 - [ ] Implement direct-to-destination routing in unbounded (PathAssertion-based)
 - [ ] Add signed bandwidth receipt protocol to client/peer
 - [ ] Build spot-check sampling into Freddie routing directives
-- [ ] Deploy Staking contract with trust tier system
+- [ ] Build staking Anchor program with trust tier system
 - [ ] Add residential IP scoring to peer registration
 - [ ] Build plausibility checking in the oracle
 - [ ] Implement slashing for detected fraud
@@ -630,13 +683,14 @@ Censored Client                    Widget Peer                    Oracle
 
 - [ ] Deploy multiple independent verifier nodes
 - [ ] Build on-chain oracle with multi-verifier consensus
-- [ ] Implement on-chain governance for protocol parameters
+- [ ] Implement on-chain governance for protocol parameters (Realms or custom)
 - [ ] Enable cross-peer verification
 - [ ] Launch governance portal
+- [ ] [Optional] Bridge to EVM chains via Wormhole NTT
 
 ## Open Questions
 
-1. **Initial token price discovery**: Should LANTERN launch with a Liquidity Bootstrapping Pool (LBP) for fair price discovery, or a simple Uniswap pool with Lantern-seeded liquidity?
+1. **Initial token price discovery**: Should LANTERN launch with a Liquidity Bootstrapping Pool (LBP) on Meteora for fair price discovery, or a simple Raydium pool with Lantern-seeded liquidity?
 
 2. **Geographic multiplier calibration**: Which regions are most underserved? How much premium should peers in those regions earn? Should this be governed by token holders?
 
@@ -646,8 +700,10 @@ Censored Client                    Widget Peer                    Oracle
 
 5. **Widget vs. desktop peer**: Should browser-based widgets (ephemeral, lower bandwidth) earn at the same rate as desktop peers (persistent, higher bandwidth)? Or should there be a minimum session duration to earn?
 
-6. **Minimum claim threshold**: What's the minimum accumulated LANTERN before a peer can claim? (To avoid dust transactions on Base.)
+6. **Minimum claim threshold**: What's the minimum accumulated LANTERN before a peer can claim? (Solana's low fees make this less critical than on EVM, but still worth considering to reduce state bloat.)
 
 7. **Anti-dump mechanism**: Should there be a short vesting period on earned LANTERN (e.g., 7-day unlock) to prevent immediate dumping? This creates friction but reduces sell pressure.
 
 8. **Peer hardware requirements**: Should there be minimum bandwidth/uptime requirements to earn, or should the reward formula naturally handle this via the quality multiplier?
+
+9. **Anchor vs. native Solana program**: Should the programs be written in Anchor (faster development, more readable) or native Rust (more control, potentially more efficient)? Anchor is recommended for initial development with the option to optimize later.
