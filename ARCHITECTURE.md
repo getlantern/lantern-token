@@ -2,11 +2,35 @@
 
 ## Overview
 
-This document describes the architecture for compensating volunteer peers in Lantern's [unbounded](https://github.com/getlantern/unbounded) network. Peers in uncensored regions donate their IP address, CPU, memory, and bandwidth to help censored users access the open internet. This system introduces cryptocurrency-based compensation to incentivize participation and scale the network.
+This document describes the architecture for compensating volunteer peers in Lantern's [unbounded](https://github.com/getlantern/unbounded) network with the LANTERN token. Peers in uncensored regions contribute their IP address, CPU, memory, and bandwidth to help censored users access the open internet. In return, they earn LANTERN tokens.
+
+## Why a Native Token (Not Stablecoins)
+
+Paying peers in stablecoins would require Lantern to fund rewards from treasury. At realistic rates (~$2/month/peer), stablecoin payments would be too small to motivate participation and too expensive for Lantern to sustain at scale.
+
+A native LANTERN token solves both problems:
+
+1. **Speculative upside is the incentive.** Peers participate because they believe the network -- and thus the token -- will grow in value. This is the same dynamic that bootstrapped Helium to 500,000+ hotspots: nobody deployed a hotspot for $5/month in IoT revenue. They did it because HNT might appreciate.
+
+2. **Lantern doesn't need cash to pay peers.** Token emissions come from a pre-minted supply, not from revenue. The cost to Lantern is dilution, not dollars.
+
+3. **Lantern's speculative story is stronger than Helium's.** Helium had a massive supply/demand mismatch -- hundreds of thousands of hotspots but almost no IoT data demand. Lantern has *real, organic demand* from millions of censored users. The bet for peers is: "this network has real users who need this service, and I'm earning a stake in it."
+
+4. **Token staking creates a natural Sybil-resistance mechanism.** Peers who stake LANTERN to earn higher trust tiers have skin in the game that can be slashed.
+
+### How the Token Accrues Value
+
+Early on, LANTERN value is purely speculative. Over time, value drivers include:
+
+- **Network growth**: More censored users = more demand for peers = more useful network = token narrative strengthens
+- **Staking demand**: Peers must stake LANTERN to reach higher trust tiers and earn more efficiently, creating persistent buy pressure
+- **Governance value**: Token holders govern emission rates, geographic multipliers, and protocol parameters
+- **Future premium features**: Optional paid tiers for censored users (faster speeds, dedicated peers) could require LANTERN, creating organic demand
+- **Lantern treasury buybacks**: As Lantern generates revenue from other products, a portion could go to market buybacks, creating a value floor
 
 ## Design Principles
 
-1. **Stablecoins first, governance token later.** Pay peers in USDC to avoid the cold-start valuation problem that killed Orchid. Introduce a LANTERN governance token only after the compensation economics are proven.
+1. **Token-native from day one.** LANTERN is the compensation mechanism. No stablecoin intermediary.
 2. **The censored user is the primary verifier.** They have no incentive to lie about bandwidth received -- they want real service. Leverage this asymmetry.
 3. **Spot-check sampling, not universal proof.** Route a random fraction of traffic through the egress server for ground-truth measurement. The peer can't predict which connections are sampled.
 4. **Progressive decentralization.** Start with Lantern-operated infrastructure (oracle, egress verifiers) and decentralize over time.
@@ -55,7 +79,7 @@ This document describes the architecture for compensating volunteer peers in Lan
 
 ## Proposed Architecture
 
-### Phase 1: Egress-Verified Compensation
+### Phase 1: Egress-Verified Token Rewards
 
 Ship first. Works with the existing architecture, no direct-to-destination routing needed.
 
@@ -96,25 +120,29 @@ Ship first. Works with the existing architecture, no direct-to-destination routi
                          ▼
                   ┌─────────────┐
                   │  Base L2    │
-                  │  (USDC      │
-                  │  Settlement)│
+                  │  (LANTERN   │
+                  │  Token)     │
                   └─────────────┘
 ```
 
 **What changes from today:**
+
 1. **Peer cryptographic identity**: Peers generate Ed25519 key pairs and register a Base L2 wallet address during Freddie signaling
 2. **Per-peer bandwidth attribution**: Egress server attributes `ingress-bytes` to the forwarding peer (not just the consumer session)
-3. **Reward oracle**: Reads egress telemetry, tallies bandwidth per peer per epoch, distributes USDC on Base
-4. **Epoch-based settlement**: Every hour (or day), the oracle submits a batch settlement transaction to the payment contract on Base
+3. **Reward oracle**: Reads egress telemetry, tallies bandwidth per peer per epoch, mints/distributes LANTERN
+4. **Epoch-based settlement**: Every hour (or day), the oracle submits a batch settlement transaction to the token contract on Base
 
 **Reward calculation:**
 ```
-peer_reward = base_rate_per_GB
+peer_reward = base_emission_per_GB
             * bytes_relayed
             * uptime_multiplier        (0.0 - 1.0, based on availability)
             * geo_diversity_multiplier  (1.0 - 3.0, higher for underserved regions)
             * connection_quality_factor (0.5 - 1.0, penalizes excessive drops)
+            * epoch_emission_curve      (decreasing over time, like Bitcoin halving)
 ```
+
+**Phase 1 is fully verifiable** because all traffic flows through the egress server. No trust assumptions beyond the egress server itself, which Lantern operates.
 
 ### Phase 2: Hybrid Direct + Spot-Check Verification
 
@@ -156,8 +184,8 @@ When direct-to-destination routing is implemented in unbounded.
                          │
                   ┌──────┴──────┐
                   │  Base L2    │
-                  │  Payment    │
-                  │  Contract   │
+                  │  LANTERN    │
+                  │  Token      │
                   └─────────────┘
 ```
 
@@ -192,8 +220,11 @@ When direct-to-destination routing is implemented in unbounded.
 └──────────┴──────────────┴──────────────┴────────────────┘
 
 Lower sampling = less overhead for the peer = higher effective earnings.
+Staking creates persistent demand for the token.
 Cheating resets trust tier to New and slashes stake.
 ```
+
+Note: In Phase 1, all peers are effectively at "New" tier (100% egress-verified). Trust tiers unlock as direct routing becomes available in Phase 2.
 
 ### Phase 3: Decentralized Verification
 
@@ -232,13 +263,11 @@ Long-term architecture with multiple verifiers and on-chain governance.
                         │  Contract   │
                         └──────┬──────┘
                                │
-                    ┌──────────┴──────────┐
-                    │                     │
-             ┌──────┴──────┐       ┌──────┴──────┐
-             │  LANTERN    │       │  USDC       │
-             │  Governance │       │  Payment    │
-             │  Contract   │       │  Contract   │
-             └─────────────┘       └─────────────┘
+                        ┌──────┴──────┐
+                        │  LANTERN    │
+                        │  Governance │
+                        │  + Rewards  │
+                        └─────────────┘
 ```
 
 **Phase 3 additions:**
@@ -259,6 +288,8 @@ Long-term architecture with multiple verifiers and on-chain governance.
 | **Bandwidth inflation** | Peer claims more bandwidth than actually relayed | Medium |
 | **Free-riding** | Peer registers but provides minimal/degraded service | Medium |
 | **Exit scam** | Peer builds trust then exploits it to claim unearned rewards | Medium |
+
+**Note on gaming pressure:** A speculative token increases gaming incentive compared to stablecoin payments, because gamers are betting on token appreciation too. This makes robust verification *more* important, not less. The Phase 1 egress-verified model is critical: since all Phase 1 traffic flows through the egress server, gaming is nearly impossible in Phase 1. Gaming becomes a concern only in Phase 2 when direct routing is introduced.
 
 ### Defense Layers
 
@@ -304,79 +335,169 @@ P_detect * slash_penalty > (1 - P_detect) * reward_from_cheating
 
 With 10% sampling rate and 20x slashing multiplier:
   0.10 * 20R > 0.90 * R
-  2.0R > 0.9R   ← cheating is clearly irrational
+  2.0R > 0.9R   <- cheating is clearly irrational
 
 With 5% sampling rate and 40x slashing multiplier:
   0.05 * 40R > 0.95 * R
-  2.0R > 0.95R  ← still irrational
+  2.0R > 0.95R  <- still irrational
 ```
 
 The sampling rate can decrease as trust increases, as long as the slashing multiplier compensates.
 
+## Token Economics
+
+### LANTERN Token
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                    LANTERN TOKEN                             │
+├─────────────────────────────────────────────────────────────┤
+│                                                             │
+│  Type:     ERC-20 on Base L2                                │
+│  Supply:   1,000,000,000 LANTERN (fixed cap)                │
+│                                                             │
+│  Distribution:                                              │
+│  ├── 50% Peer Rewards Pool                                  │
+│  │   └── Emitted over 10 years, halving every 2 years      │
+│  ├── 20% Lantern Foundation                                 │
+│  │   └── 4-year vest, 1-year cliff                          │
+│  ├── 15% Early Contributors / Team                          │
+│  │   └── 4-year vest, 1-year cliff                          │
+│  ├── 10% Ecosystem Fund                                     │
+│  │   └── Grants for verifiers, tooling, integrations        │
+│  └──  5% Liquidity Bootstrapping                            │
+│      └── Initial DEX liquidity (Uniswap on Base)            │
+│                                                             │
+└─────────────────────────────────────────────────────────────┘
+```
+
+### Emission Schedule
+
+Modeled on Bitcoin's halving approach but with 2-year cycles to front-load early adopter rewards:
+
+```
+Year 1-2:   ~125M LANTERN emitted (25% of rewards pool)
+Year 3-4:   ~62.5M LANTERN emitted
+Year 5-6:   ~31.25M LANTERN emitted
+Year 7-8:   ~15.6M LANTERN emitted
+Year 9-10:  ~7.8M LANTERN emitted
+            ─────────────────
+Total:      ~242M + tail emissions from remaining pool
+
+Daily emission (Year 1): ~171,000 LANTERN
+  split across all active peers proportional to verified bandwidth
+```
+
+The decreasing emission schedule rewards early participants disproportionately, creating urgency to join the network early -- the same FOMO dynamic that drove Helium's growth.
+
+### Value Accrual Flywheel
+
+```
+┌──────────────┐     ┌──────────────┐     ┌──────────────┐
+│  More Peers  │────►│ More Capacity│────►│ Better Service│
+│  Join Network│     │ for Censored │     │ for Users    │
+└──────┬───────┘     │ Users        │     └──────┬───────┘
+       │             └──────────────┘            │
+       │                                         │
+       │             ┌──────────────┐            │
+       │             │ Token Value  │            │
+       └─────────────│ Appreciation │◄───────────┘
+                     │ (speculative │
+                     │  + utility)  │
+                     └──────┬───────┘
+                            │
+              ┌─────────────┼─────────────┐
+              │             │             │
+              ▼             ▼             ▼
+       ┌────────────┐ ┌──────────┐ ┌──────────────┐
+       │  Staking   │ │ Trading  │ │  Governance  │
+       │  Demand    │ │ Volume   │ │  Participation│
+       │  (sink)    │ │ (liquidity)│ │              │
+       └────────────┘ └──────────┘ └──────────────┘
+```
+
+### The Helium Lesson: Avoiding the Gaming Trap
+
+Helium's token soared, attracting gamers who earned HNT without providing real coverage. The key differences in Lantern's design:
+
+1. **Phase 1 is ungameable.** All traffic goes through the egress server. You can't fake bandwidth the egress server didn't see. This buys time to build robust verification before enabling direct routing.
+
+2. **Real demand exists from day one.** Helium had hundreds of thousands of hotspots but almost no IoT demand. Lantern has millions of censored users who actually need bandwidth. This means honest peers earn more because there's real traffic to relay.
+
+3. **Spot-check sampling is stronger than Proof of Coverage.** Helium's PoC relied on RF signals that could be spoofed with attenuators and splitters. Lantern's spot-check routes real traffic through a trusted verifier -- you either relay the bytes or you don't.
+
+4. **Graduated trust is slow to build and instant to destroy.** It takes 6 months to reach Platinum tier. One fraud detection resets you to New and slashes your stake. This makes the "game for a while then cash out" strategy much less attractive.
+
 ## Payment Architecture
 
-### Off-Chain Payment Channels
+### Off-Chain Accounting with On-Chain Settlement
 
 No blockchain is cheap enough for per-megabyte payments. The system uses off-chain accounting with periodic on-chain settlement.
 
 ```
-┌──────────────────────────────────────────────────────┐
-│                 PAYMENT FLOW                          │
-│                                                      │
-│  1. Client sends bandwidth receipts to oracle        │
-│     (off-chain, signed, batched)                     │
-│                                                      │
-│  2. Egress server sends verification reports         │
-│     (off-chain, from OTel metrics)                   │
-│                                                      │
-│  3. Oracle reconciles and computes rewards per epoch  │
-│     (off-chain computation)                          │
-│                                                      │
-│  4. Oracle submits batch settlement to Base L2       │
-│     (single on-chain tx per epoch, Merkle root       │
-│      of all peer rewards)                            │
-│                                                      │
-│  5. Peers claim rewards from payment contract        │
-│     (on-chain, Merkle proof)                         │
-│                                                      │
-│  Settlement frequency: hourly or daily               │
-│  On-chain cost: ~$0.01-0.05 per settlement batch     │
-│  Peer claim cost: ~$0.001 per claim                  │
-│                                                      │
-└──────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────┐
+│                 PAYMENT FLOW                              │
+│                                                          │
+│  1. Egress server meters bandwidth per peer              │
+│     (off-chain, from OTel metrics)                       │
+│                                                          │
+│  2. [Phase 2+] Client sends signed bandwidth receipts    │
+│     (off-chain, for direct-routed traffic)               │
+│                                                          │
+│  3. Oracle reconciles and computes rewards per epoch     │
+│     (off-chain computation)                              │
+│                                                          │
+│  4. Oracle submits batch settlement to Base L2           │
+│     (single on-chain tx per epoch, Merkle root           │
+│      of all peer rewards)                                │
+│                                                          │
+│  5. Peers claim LANTERN from rewards contract            │
+│     (on-chain, Merkle proof)                             │
+│                                                          │
+│  Settlement frequency: daily                             │
+│  On-chain cost: ~$0.01-0.05 per settlement batch         │
+│  Peer claim cost: ~$0.001 per claim                      │
+│                                                          │
+└──────────────────────────────────────────────────────────┘
 ```
 
 ### Smart Contract Design (Base L2)
 
 ```
 ┌─────────────────────┐     ┌─────────────────────┐
-│  PaymentPool.sol    │     │  LanternToken.sol   │
-│                     │     │  (Phase 2+)         │
-│  - deposit(USDC)    │     │                     │
-│  - submitEpoch(     │     │  - ERC-20           │
-│      merkleRoot,    │     │  - stake(amount)    │
-│      totalReward)   │     │  - unstake(amount)  │
-│  - claim(proof,     │     │  - slash(peer,      │
-│      amount)        │     │      amount,        │
-│  - getEpoch(id)     │     │      evidence)      │
-│                     │     │  - delegate(to)     │
-└─────────────────────┘     └─────────────────────┘
-          │                           │
-          └───────────┬───────────────┘
-                      │
-               ┌──────┴──────┐
-               │  Registry   │
-               │  .sol       │
-               │             │
-               │  - register(│
-               │    pubkey,  │
-               │    wallet)  │
-               │  - trustTier│
-               │    (peer)   │
-               │  - sampling │
-               │    Rate     │
-               │    (peer)   │
-               └─────────────┘
+│  LanternToken.sol   │     │  RewardsVault.sol   │
+│                     │     │                     │
+│  - ERC-20           │     │  - submitEpoch(     │
+│  - Fixed supply     │     │      merkleRoot,    │
+│  - Minter role      │     │      totalReward)   │
+│    (RewardsVault)   │     │  - claim(proof,     │
+│                     │     │      amount)        │
+│                     │     │  - getEpoch(id)     │
+│                     │     │  - emissionRate()   │
+└─────────┬───────────┘     └──────────┬──────────┘
+          │                            │
+          └──────────┬─────────────────┘
+                     │
+              ┌──────┴──────┐
+              │  Staking    │
+              │  .sol       │
+              │             │
+              │  - stake()  │
+              │  - unstake()│
+              │  - slash()  │
+              │  - tierOf() │
+              └──────┬──────┘
+                     │
+              ┌──────┴──────┐
+              │  Registry   │
+              │  .sol       │
+              │             │
+              │  - register(│
+              │    pubkey,  │
+              │    wallet)  │
+              │  - peerInfo │
+              │    (peer)   │
+              └─────────────┘
 ```
 
 ### Merkle-Based Batch Settlement
@@ -389,10 +510,10 @@ Each epoch, the oracle computes a Merkle tree of rewards:
               H(AB)           H(CD)
              /     \         /     \
           H(A)    H(B)    H(C)    H(D)
-           │       │       │       │
+           |       |       |       |
         Peer A  Peer B  Peer C  Peer D
-        0.50    1.20    0.03    0.75
-        USDC    USDC    USDC    USDC
+         50      120       3      75
+        LANTERN LANTERN LANTERN LANTERN
 ```
 
 - Oracle submits only the root hash on-chain (one tx per epoch)
@@ -400,6 +521,8 @@ Each epoch, the oracle computes a Merkle tree of rewards:
 - This scales to thousands of peers per epoch with minimal on-chain cost
 
 ## Signed Bandwidth Receipts
+
+Used in Phase 2+ when traffic can bypass the egress server.
 
 ### Receipt Format
 
@@ -421,27 +544,27 @@ BandwidthReceipt {
 
 ```
 Censored Client                    Widget Peer                    Oracle
-      │                                │                            │
-      │◄────── data (N bytes) ────────│                            │
-      │                                │                            │
-      │  [every 60s or 1MB]            │                            │
-      │                                │                            │
-      ├── sign(receipt{N bytes}) ─────►│                            │
-      │                                │── forward(receipt) ───────►│
-      │                                │                            │
-      │   ... more data transfer ...   │                            │
-      │                                │                            │
-      ├── sign(receipt{M bytes}) ─────►│                            │
-      │                                │── forward(receipt) ───────►│
-      │                                │                            │
-      │                                │                     ┌──────┴──────┐
-      │                                │                     │ Reconcile   │
-      │                                │                     │ with egress │
-      │                                │                     │ spot-check  │
-      │                                │                     │ data        │
-      │                                │                     └──────┬──────┘
-      │                                │                            │
-      │                                │                     Settlement
+      |                                |                            |
+      |<------ data (N bytes) --------|                            |
+      |                                |                            |
+      |  [every 60s or 1MB]            |                            |
+      |                                |                            |
+      |-- sign(receipt{N bytes}) ----->|                            |
+      |                                |-- forward(receipt) ------->|
+      |                                |                            |
+      |   ... more data transfer ...   |                            |
+      |                                |                            |
+      |-- sign(receipt{M bytes}) ----->|                            |
+      |                                |-- forward(receipt) ------->|
+      |                                |                            |
+      |                                |                     ┌------+------┐
+      |                                |                     | Reconcile   |
+      |                                |                     | with egress |
+      |                                |                     | spot-check  |
+      |                                |                     | data        |
+      |                                |                     +------+------┘
+      |                                |                            |
+      |                                |                     Settlement
 ```
 
 ## Chain Selection Rationale
@@ -450,111 +573,81 @@ Censored Client                    Widget Peer                    Oracle
 
 | Requirement | How Base Meets It |
 |-------------|-------------------|
-| **Peers can cash out to fiat** | Coinbase native integration -- USDC on Base to bank account with minimal friction |
+| **Token liquidity** | Uniswap and other DEXs on Base for LANTERN/USDC trading |
+| **Fiat off-ramp for peers** | Peers swap LANTERN -> USDC on Base, then withdraw via Coinbase |
 | **Low settlement cost** | ~$0.001 per transaction post-EIP-4844 |
 | **Smart contract capability** | Full EVM -- Solidity, Foundry, OpenZeppelin |
-| **Bridge ecosystem** | Largest in crypto -- Across, Stargate, LayerZero all support Base |
-| **DeFi composability** | Uniswap, Aave, etc. deployed on Base for future LANTERN token liquidity |
-| **Developer tooling** | Best-in-class -- Hardhat, Foundry, Tenderly, etc. |
+| **Bridge ecosystem** | Across, Stargate, LayerZero all support Base |
+| **Developer tooling** | Best-in-class -- Hardhat, Foundry, Tenderly |
 
 ### Why Not Other Chains
 
 | Chain | Reason Against |
 |-------|---------------|
-| **Ethereum L1** | $1-50+ per tx -- far too expensive for bandwidth micropayments |
-| **Solana** | Fast and cheap but Rust programming model mismatches Go codebase; no Coinbase-native fiat off-ramp |
-| **Cosmos app-chain** | Go-native (great language match) but severe cash-out problem -- hard for peers to convert to fiat |
+| **Ethereum L1** | $1-50+ per tx -- far too expensive |
+| **Solana** | Fast and cheap but Rust programming model mismatches Go codebase; smaller EVM-compatible DeFi ecosystem |
+| **Cosmos app-chain** | Go-native (great language match) but bootstrapping liquidity and fiat off-ramps is extremely hard for a new Cosmos token |
 | **Polygon** | Technically viable but losing ecosystem momentum vs Base/Arbitrum |
 | **Arbitrum** | Strong alternative to Base; lacks the Coinbase fiat integration advantage |
-
-## Token Economics
-
-### Phase 1: USDC Only
-
-```
-Lantern Treasury ──► PaymentPool contract ──► Peer wallets (USDC)
-
-No token. No speculation. Pure utility payments.
-Peers earn USDC proportional to verified bandwidth.
-```
-
-### Phase 2: LANTERN Governance Token
-
-Introduced after Phase 1 economics are proven:
-
-```
-LANTERN Token Uses:
-├── Staking: Required for Silver/Gold/Platinum trust tiers
-│   └── Higher tiers = lower sampling overhead = higher effective earnings
-├── Slashing: Stake destroyed if fraud detected
-├── Governance: Vote on emission rates, geo multipliers, trust parameters
-└── Delegation: Token holders delegate to trusted peers (like Nym's model)
-```
-
-**Supply and distribution (illustrative):**
-
-```
-Total Supply: 1,000,000,000 LANTERN
-├── 40% Peer Rewards Pool     (vested over 10 years, decreasing emission)
-├── 20% Lantern Foundation    (4-year vest, 1-year cliff)
-├── 15% Development Fund      (governed by token holders)
-├── 15% Early Contributors    (4-year vest, 1-year cliff)
-└── 10% Ecosystem Grants      (for verifier operators, tooling, integrations)
-```
 
 ## Lessons from Prior Art
 
 | Project | What Worked | What Failed | Lesson for Lantern |
 |---------|-------------|-------------|-------------------|
-| **Filecoin** | zk-SNARK proofs are unforgeable | Junk data problem; sealing too expensive for small operators | Cryptographic proofs work for static resources (storage) but bandwidth is ephemeral |
-| **Orchid** | Probabilistic nanopayments are elegant and cheap | Cold-start token valuation death spiral; low adoption | Start with stablecoins, not a speculative token |
-| **Mysterium** | Payment channels + Quality Oracle is practical | Subsidy-dependent; centralized components | Subsidize based on verified transfer, not uptime alone |
-| **Helium** | Massive deployment; novel PoC concept | 30-50% of rewards went to gamers; GPS/RF spoofing rampant | Physical-world proofs are inherently weak; spot-checking via trusted infrastructure is stronger |
-| **Nym** | Coconut credentials separate payment from usage identity | Network monitor is partially centralized; can be gamed | Active probing works but sophisticated operators can detect test traffic |
-| **Tor** | Volunteer model avoids economic attack surface | Perpetual bandwidth shortage; geographic concentration | Compensation changes who participates -- design for economically rational operators |
+| **Helium** | Speculative token bootstrapped 500K+ hotspots | 30-50% of rewards went to gamers; massive supply/demand mismatch | Phase 1 egress-verification eliminates gaming; Lantern has real user demand unlike Helium's phantom IoT demand |
+| **Filecoin** | zk-SNARK proofs are unforgeable | Junk data problem; sealing too expensive for small operators | Cryptographic proofs work for static resources (storage) but bandwidth is ephemeral -- use sampling instead |
+| **Orchid** | Probabilistic nanopayments are elegant and cheap | Cold-start problem: token value required both buyers and sellers simultaneously | Lantern avoids this because token value comes from network growth narrative, not from users paying peers |
+| **Mysterium** | Payment channels + Quality Oracle is practical | Subsidy-dependent; limited scale | Subsidize via token emissions (cheap) not treasury (expensive) |
+| **Nym** | Coconut credentials separate payment from usage identity | Network monitor is partially centralized; can be gamed | Active probing works but sophisticated operators can detect test traffic -- spot-check sampling through egress is harder to game |
+| **Tor** | Volunteer model avoids economic attack surface | Perpetual bandwidth shortage; geographic concentration | Compensation changes who participates -- design for economically rational operators, use staking for accountability |
 
 ## Implementation Roadmap
 
-### Phase 1: Egress-Verified Compensation (Months 1-3)
+### Phase 1: Egress-Verified Token Rewards (Months 1-4)
 
+- [ ] Design and deploy LANTERN ERC-20 token on Base
+- [ ] Deploy RewardsVault contract with emission schedule
 - [ ] Add Ed25519 peer identity keys to widget/peer signaling
 - [ ] Instrument per-peer bandwidth attribution in egress server
-- [ ] Build reward oracle (reads OTel metrics, computes rewards)
-- [ ] Deploy PaymentPool contract on Base
+- [ ] Build reward oracle (reads OTel metrics, computes epoch rewards)
 - [ ] Add wallet registration to Freddie signaling flow
 - [ ] Implement epoch-based Merkle settlement
-- [ ] Build peer dashboard (earnings, bandwidth stats)
+- [ ] Seed initial DEX liquidity (Uniswap on Base)
+- [ ] Build peer dashboard (earnings, bandwidth stats, tier progress)
+- [ ] Deploy Registry contract for peer registration
 
-### Phase 2: Direct Routing + Spot-Check (Months 4-8)
+### Phase 2: Direct Routing + Spot-Check (Months 5-9)
 
 - [ ] Implement direct-to-destination routing in unbounded (PathAssertion-based)
 - [ ] Add signed bandwidth receipt protocol to client/peer
 - [ ] Build spot-check sampling into Freddie routing directives
-- [ ] Implement graduated trust tier system
-- [ ] Deploy Registry contract with trust tier tracking
+- [ ] Deploy Staking contract with trust tier system
 - [ ] Add residential IP scoring to peer registration
 - [ ] Build plausibility checking in the oracle
+- [ ] Implement slashing for detected fraud
 
-### Phase 3: Token + Decentralization (Months 9-15)
+### Phase 3: Decentralization + Governance (Months 10-15)
 
-- [ ] Design and audit LANTERN token contract
-- [ ] Implement staking/slashing mechanism
 - [ ] Deploy multiple independent verifier nodes
 - [ ] Build on-chain oracle with multi-verifier consensus
-- [ ] Implement governance (emission rates, parameters)
-- [ ] Launch LANTERN token
-- [ ] Enable delegation
+- [ ] Implement on-chain governance for protocol parameters
+- [ ] Enable cross-peer verification
+- [ ] Launch governance portal
 
 ## Open Questions
 
-1. **Subsidy budget**: How much USDC per month should Lantern allocate for Phase 1 peer rewards? This determines the base rate per GB and thus the attractiveness of participating.
+1. **Initial token price discovery**: Should LANTERN launch with a Liquidity Bootstrapping Pool (LBP) for fair price discovery, or a simple Uniswap pool with Lantern-seeded liquidity?
 
-2. **Geographic multiplier calibration**: Which regions are most underserved? How much premium should peers in those regions earn?
+2. **Geographic multiplier calibration**: Which regions are most underserved? How much premium should peers in those regions earn? Should this be governed by token holders?
 
 3. **Privacy of bandwidth receipts**: Should receipts use blind signatures or Coconut credentials (like Nym) to prevent the oracle from linking censored user identities to their browsing patterns?
 
-4. **Regulatory classification**: Does paying peers in USDC for bandwidth create any money transmission or securities concerns? Needs legal review.
+4. **Regulatory classification**: Is LANTERN a utility token or a security? Needs legal review before launch. The "sufficiently decentralized" argument is strengthened by the peer-operated network and on-chain governance.
 
-5. **Widget vs. desktop peer**: Should browser-based widgets (ephemeral, lower bandwidth) be compensated differently than desktop peers (persistent, higher bandwidth)?
+5. **Widget vs. desktop peer**: Should browser-based widgets (ephemeral, lower bandwidth) earn at the same rate as desktop peers (persistent, higher bandwidth)? Or should there be a minimum session duration to earn?
 
-6. **Minimum payout threshold**: What's the minimum accumulated reward before a peer can claim? (To avoid dust transactions on Base.)
+6. **Minimum claim threshold**: What's the minimum accumulated LANTERN before a peer can claim? (To avoid dust transactions on Base.)
+
+7. **Anti-dump mechanism**: Should there be a short vesting period on earned LANTERN (e.g., 7-day unlock) to prevent immediate dumping? This creates friction but reduces sell pressure.
+
+8. **Peer hardware requirements**: Should there be minimum bandwidth/uptime requirements to earn, or should the reward formula naturally handle this via the quality multiplier?
