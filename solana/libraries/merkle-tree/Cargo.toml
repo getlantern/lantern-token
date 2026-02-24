@@ -1,0 +1,9 @@
+[package]
+name = "lantern-merkle-tree"
+version = "0.1.0"
+description = "Merkle tree for LANTERN reward distribution"
+edition = "2021"
+
+[dependencies]
+solana-sha256-hasher = "2.3"
+solana-hash = "2.3"
