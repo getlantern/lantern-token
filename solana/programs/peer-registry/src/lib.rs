@@ -10,6 +10,10 @@ declare_id!("ucAuaEqohRYht9XSWcQa3KrhMXBEmTdKzZ4i7zBMtvG");
 pub mod peer_registry {
     use super::*;
 
+    pub fn initialize_registry(ctx: Context<InitializeRegistry>) -> Result<()> {
+        instructions::initialize_registry::handler(ctx)
+    }
+
     pub fn register_peer(
         ctx: Context<RegisterPeer>,
         peer_pubkey: [u8; 32],
@@ -25,6 +29,13 @@ pub mod peer_registry {
     pub fn update_trust_tier(ctx: Context<UpdateTrustTier>, new_tier: u8) -> Result<()> {
         instructions::update_trust_tier::handler(ctx, new_tier)
     }
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct RegistryConfig {
+    pub bump: u8,
+    pub admin: Pubkey,
 }
 
 #[account]

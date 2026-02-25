@@ -1,6 +1,6 @@
 use anchor_lang::prelude::*;
 
-use crate::PeerRecord;
+use crate::{PeerError, PeerRecord, RegistryConfig};
 
 #[derive(Accounts)]
 #[instruction(peer_pubkey: [u8; 32])]
@@ -13,6 +13,13 @@ pub struct RegisterPeer<'info> {
         bump,
     )]
     pub peer_record: Account<'info, PeerRecord>,
+
+    #[account(
+        seeds = [b"registry_config"],
+        bump = registry_config.bump,
+        constraint = registry_config.admin == admin.key() @ PeerError::UnauthorizedAdmin,
+    )]
+    pub registry_config: Account<'info, RegistryConfig>,
 
     #[account(mut)]
     pub admin: Signer<'info>,

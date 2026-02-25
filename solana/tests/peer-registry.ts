@@ -3,7 +3,11 @@ import { Program } from "@coral-xyz/anchor";
 import { PeerRegistry } from "../target/types/peer_registry";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { expect } from "chai";
-import { findPeerRecordPda, airdrop } from "./helpers/setup";
+import {
+  findPeerRecordPda,
+  findRegistryConfigPda,
+  airdrop,
+} from "./helpers/setup";
 
 describe("peer-registry", () => {
   const provider = anchor.AnchorProvider.env();
@@ -17,6 +21,28 @@ describe("peer-registry", () => {
 
   const walletKeypair = Keypair.generate();
 
+  let registryConfigPda: PublicKey;
+
+  before(async () => {
+    [registryConfigPda] = findRegistryConfigPda(program.programId);
+  });
+
+  it("initializes the registry config", async () => {
+    await program.methods
+      .initializeRegistry()
+      .accounts({
+        registryConfig: registryConfigPda,
+        admin: admin.publicKey,
+        systemProgram: anchor.web3.SystemProgram.programId,
+      })
+      .rpc();
+
+    const config = await program.account.registryConfig.fetch(
+      registryConfigPda
+    );
+    expect(config.admin.toBase58()).to.equal(admin.publicKey.toBase58());
+  });
+
   it("registers a peer", async () => {
     const [peerRecordPda] = findPeerRecordPda(program.programId, peerPubkey);
 
@@ -24,6 +50,7 @@ describe("peer-registry", () => {
       .registerPeer([...peerPubkey], walletKeypair.publicKey)
       .accounts({
         peerRecord: peerRecordPda,
+        registryConfig: registryConfigPda,
         admin: admin.publicKey,
         systemProgram: anchor.web3.SystemProgram.programId,
       })
@@ -64,6 +91,7 @@ describe("peer-registry", () => {
       .updateTrustTier(3)
       .accounts({
         peerRecord: peerRecordPda,
+        registryConfig: registryConfigPda,
         admin: admin.publicKey,
       })
       .rpc();
@@ -80,6 +108,7 @@ describe("peer-registry", () => {
         .updateTrustTier(5)
         .accounts({
           peerRecord: peerRecordPda,
+          registryConfig: registryConfigPda,
           admin: admin.publicKey,
         })
         .rpc();

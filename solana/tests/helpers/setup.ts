@@ -32,6 +32,13 @@ export function findPeerRecordPda(
   );
 }
 
+export function findRegistryConfigPda(programId: PublicKey): [PublicKey, number] {
+  return PublicKey.findProgramAddressSync(
+    [Buffer.from("registry_config")],
+    programId
+  );
+}
+
 export function findVaultConfigPda(programId: PublicKey): [PublicKey, number] {
   return PublicKey.findProgramAddressSync(
     [Buffer.from("vault_config")],
@@ -63,6 +70,17 @@ export function findClaimStatusPda(
       epochDistributor.toBuffer(),
     ],
     programId
+  );
+}
+
+const BPF_LOADER_UPGRADEABLE = new PublicKey(
+  "BPFLoaderUpgradeab1e11111111111111111111111"
+);
+
+export function findProgramDataPda(programId: PublicKey): [PublicKey, number] {
+  return PublicKey.findProgramAddressSync(
+    [programId.toBuffer()],
+    BPF_LOADER_UPGRADEABLE
   );
 }
 

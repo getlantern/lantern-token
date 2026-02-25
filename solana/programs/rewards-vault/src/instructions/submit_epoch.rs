@@ -97,9 +97,18 @@ pub fn handler(
     )?;
 
     let clock = Clock::get()?;
-    let claim_deadline = clock.unix_timestamp
-        + (config.claim_window_epochs as i64)
-            * (config.epoch_duration_seconds as i64);
+
+    let claim_window_epochs_i64 = i64::try_from(config.claim_window_epochs)
+        .map_err(|_| error!(VaultError::ArithmeticOverflow))?;
+    let epoch_duration_i64 = i64::try_from(config.epoch_duration_seconds)
+        .map_err(|_| error!(VaultError::ArithmeticOverflow))?;
+    let claim_deadline_delta = claim_window_epochs_i64
+        .checked_mul(epoch_duration_i64)
+        .ok_or(error!(VaultError::ArithmeticOverflow))?;
+    let claim_deadline = clock
+        .unix_timestamp
+        .checked_add(claim_deadline_delta)
+        .ok_or(error!(VaultError::ArithmeticOverflow))?;
 
     let distributor = &mut ctx.accounts.epoch_distributor;
     distributor.bump = ctx.bumps.epoch_distributor;

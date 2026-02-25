@@ -17,8 +17,11 @@ pub mod lantern_token {
         instructions::initialize_mint::handler(ctx, rewards_vault_program)
     }
 
-    pub fn initialize_config(ctx: Context<InitializeConfig>) -> Result<()> {
-        instructions::initialize_config::handler(ctx)
+    pub fn initialize_config(
+        ctx: Context<InitializeConfig>,
+        rewards_vault_program: Pubkey,
+    ) -> Result<()> {
+        instructions::initialize_config::handler(ctx, rewards_vault_program)
     }
 }
 
@@ -40,4 +43,6 @@ pub const DECIMALS: u8 = 9;
 pub enum TokenError {
     #[msg("Only the admin can perform this action")]
     UnauthorizedAdmin,
+    #[msg("Vault authority does not match expected PDA from rewards-vault program")]
+    InvalidVaultAuthority,
 }

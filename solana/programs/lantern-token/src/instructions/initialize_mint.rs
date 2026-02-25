@@ -32,10 +32,20 @@ pub struct InitializeMint<'info> {
     pub system_program: Program<'info, System>,
 }
 
-pub fn handler(ctx: Context<InitializeMint>, _rewards_vault_program: Pubkey) -> Result<()> {
+pub fn handler(ctx: Context<InitializeMint>, rewards_vault_program: Pubkey) -> Result<()> {
     let mint_key = ctx.accounts.mint.key();
     let vault_authority_key = ctx.accounts.vault_authority.key();
     let admin_key = ctx.accounts.admin.key();
+
+    // Derive the expected vault config PDA from the rewards-vault program and
+    // ensure the provided vault_authority matches it.
+    let (expected_vault_authority, _) =
+        Pubkey::find_program_address(&[b"vault_config"], &rewards_vault_program);
+    require_keys_eq!(
+        vault_authority_key,
+        expected_vault_authority,
+        crate::TokenError::InvalidVaultAuthority
+    );
 
     let extensions = vec![
         ExtensionType::PermanentDelegate,

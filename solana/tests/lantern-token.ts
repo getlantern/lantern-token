@@ -44,7 +44,7 @@ describe("lantern-token", () => {
     const [tokenConfigPda] = findTokenConfigPda(program.programId);
 
     await program.methods
-      .initializeConfig()
+      .initializeConfig(rewardsVaultProgramId)
       .accounts({
         tokenConfig: tokenConfigPda,
         mint: mintPda,

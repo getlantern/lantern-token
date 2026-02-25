@@ -26,12 +26,12 @@ pub struct InitializeConfig<'info> {
     pub system_program: Program<'info, System>,
 }
 
-pub fn handler(ctx: Context<InitializeConfig>) -> Result<()> {
+pub fn handler(ctx: Context<InitializeConfig>, rewards_vault_program: Pubkey) -> Result<()> {
     let config = &mut ctx.accounts.token_config;
     config.bump = ctx.bumps.token_config;
     config.admin = ctx.accounts.admin.key();
     config.mint = ctx.accounts.mint.key();
-    config.rewards_vault_program = crate::ID;
+    config.rewards_vault_program = rewards_vault_program;
     config.total_supply = TOTAL_SUPPLY;
     config.decimals = DECIMALS;
 

@@ -104,8 +104,6 @@ pub enum VaultError {
     EmissionCapExceeded,
     #[msg("Invalid Merkle proof")]
     InvalidMerkleProof,
-    #[msg("Rewards already claimed for this epoch")]
-    AlreadyClaimed,
     #[msg("Claim window has expired")]
     ClaimWindowExpired,
     #[msg("Claim window has not expired yet")]
