@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = ["programs/*", "libraries/merkle-tree"]
+
+[workspace.dependencies]
+anchor-lang = "0.32.0"
+anchor-spl = { version = "0.32.0", features = ["token_2022"] }
+
+[profile.release]
+overflow-checks = true
+lto = "fat"
+codegen-units = 1
